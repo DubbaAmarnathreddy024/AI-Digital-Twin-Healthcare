@@ -105,6 +105,8 @@ export function normalizeReading(r) {
     steps: toNum(pick(r, ["steps", "step_count"])),
     sleep: toNum(pick(r, ["sleep", "sleep_hours", "sleep_duration", "sleepHours"])),
     calories: toNum(pick(r, ["calories", "calories_burned", "kcal"])),
+    // Preserve provenance returned by the backend. Do not infer that legacy means real.
+    dataSource: String(pick(r, ["data_source", "source"], "unknown")).toLowerCase(),
   };
 }
 
@@ -163,13 +165,24 @@ export function normalizeMonitoring(m) {
     normalizeAlert
   );
 
+  const sourceCounts = readings.reduce((counts, reading) => {
+    const source = reading.dataSource || "unknown";
+    counts[source] = (counts[source] || 0) + 1;
+    return counts;
+  }, {});
   const reportedCount = toNum(pick(m, ["reading_count", "readings_count", "total_readings"]));
+
   return {
     readings,
     latest,
     alerts,
     readingCount: reportedCount !== null ? reportedCount : readings.length,
     status: pick(m, ["status", "monitoring_status"], null),
+    sourceCounts,
+    syntheticCount: sourceCounts.synthetic || 0,
+    legacyCount: sourceCounts.legacy || 0,
+    hasSynthetic: (sourceCounts.synthetic || 0) > 0,
+    dataDisclaimer: pick(m, ["data_disclaimer", "warning"], null),
   };
 }
 

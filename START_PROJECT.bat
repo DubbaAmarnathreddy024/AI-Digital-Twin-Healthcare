@@ -12,7 +12,7 @@ echo.
 cd /d D:\AI-Digital-Twin-Healthcare
 
 echo [1/3] Starting FastAPI Backend...
-start "HealthTwin - FastAPI" cmd /k "cd /d D:\AI-Digital-Twin-Healthcare && call .venv\Scripts\activate.bat && python -m uvicorn backend.main:app --reload"
+start "HealthTwin - FastAPI" cmd /k "cd /d D:\AI-Digital-Twin-Healthcare && call .venv\Scripts\activate.bat && python -m uvicorn backend.main:app --reload --port 8001"
 
 timeout /t 3 /nobreak >nul
 
@@ -27,9 +27,9 @@ echo ================================================
 echo     ALL SERVICES STARTED
 echo ================================================
 echo.
-echo Backend  : http://127.0.0.1:8000
+echo Backend  : http://127.0.0.1:8001
 echo Frontend : http://localhost:5173
-echo Swagger  : http://127.0.0.1:8000/docs
+echo Swagger  : http://127.0.0.1:8001/docs
 echo.
 echo You can close this launcher window.
 echo The three services are running in their own windows.

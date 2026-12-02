@@ -61,6 +61,23 @@ export default function Monitoring({ data }) {
 
   return (
     <div className="page">
+      {monitoring.hasSynthetic && (
+        <Card>
+          <div className="source-notice">
+            <div className="source-notice-heading">
+              <StatusBadge tone="warning">SIMULATED DATA</StatusBadge>
+              <strong>Demonstration readings are included</strong>
+            </div>
+            <p>
+              This monitoring view contains {monitoring.syntheticCount} synthetic reading(s).
+              They are artificially generated for software testing and demonstration, not actual
+              wearable measurements or clinical evidence. Do not use them for diagnosis or treatment.
+            </p>
+            {monitoring.dataDisclaimer && <p>{monitoring.dataDisclaimer}</p>}
+          </div>
+        </Card>
+      )}
+
       <Card className="live-strip">
         <div className="live-item">
           <Watch size={18} aria-hidden="true" />
@@ -99,6 +116,29 @@ export default function Monitoring({ data }) {
         </div>
       </Card>
 
+      <Card>
+        <SectionHeader title="Reading sources" subtitle="Source labels describe data provenance, not clinical validity." />
+        <div className="source-counts">
+          <div>
+            <p className="muted small">Synthetic</p>
+            <strong>{monitoring.syntheticCount}</strong>
+          </div>
+          <div>
+            <p className="muted small">Legacy / origin unverified</p>
+            <strong>{monitoring.legacyCount}</strong>
+          </div>
+          <div>
+            <p className="muted small">Other / unknown</p>
+            <strong>
+              {Math.max(
+                0,
+                monitoring.readings.length - monitoring.syntheticCount - monitoring.legacyCount
+              )}
+            </strong>
+          </div>
+        </div>
+      </Card>
+
       <VitalCards latest={monitoring.latest} />
 
       <div className="grid grid-2">
@@ -123,6 +163,9 @@ export default function Monitoring({ data }) {
         <AlertList alerts={monitoring.alerts} limit={10} />
       </Card>
 
+      <Disclaimer>
+        Legacy readings have an unverified origin in this prototype; they should not be assumed to be real wearable measurements.
+      </Disclaimer>
       <Disclaimer>
         Configured monitoring thresholds are prototype settings and are not clinical diagnostic thresholds.
       </Disclaimer>

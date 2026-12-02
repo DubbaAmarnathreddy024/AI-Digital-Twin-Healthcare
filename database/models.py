@@ -220,6 +220,12 @@ class WearableReading(Base):
         "Patient",
         back_populates="wearable_readings"
     )
+    data_source = Column(
+    String(20),
+    nullable=False,
+    default="legacy",
+    server_default="legacy"
+)
 
 
 # ============================================================
