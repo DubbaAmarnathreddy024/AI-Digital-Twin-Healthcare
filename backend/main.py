@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.routes import auth
 from backend.routes.diabetes import router as diabetes_router
 from backend.routes.ckd import router as ckd_router
+from backend.routes.alerts import router as alerts_router
 
 from backend.routes.medical_images import router as medical_images_router
 from backend.routes.patients import router as patient_router
@@ -77,3 +78,4 @@ app.include_router(medical_images_router)
 app.include_router(diabetes_router)
 app.include_router(ckd_router)
 app.include_router(prediction_history_router)
+app.include_router(alerts_router)

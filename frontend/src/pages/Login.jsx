@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import { Heart, Eye, EyeOff, Loader2 } from "lucide-react";
 
@@ -21,36 +22,24 @@ export default function Login({ onLogin }) {
     setError("");
 
     if (!username.trim() || !password) {
-      setError(
-        "Please enter your username and password."
-      );
+      setError("Please enter your username and password.");
       return;
     }
 
     try {
       setLoading(true);
 
-      const params = new URLSearchParams();
-
-      params.append(
-        "username",
-        username.trim()
-      );
-
-      params.append(
-        "password",
-        password
-      );
-
-      const response = await fetch(
-        `${API_URL}/auth/login?${params.toString()}`,
-        {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-          },
-        }
-      );
+      const response = await fetch(`${API_URL}/auth/login`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username: username.trim(),
+          password,
+        }),
+      });
 
       let data = null;
 
@@ -62,21 +51,17 @@ export default function Login({ onLogin }) {
 
       if (!response.ok) {
         throw new Error(
-          data?.detail ||
-            "Invalid username or password."
+          data?.detail || "Invalid username or password."
         );
       }
 
-      if (!data?.access_token) {
+      if (!data?.access_token || !data?.user) {
         throw new Error(
-          "Login succeeded but no access token was returned."
+          "Login response is missing authentication information."
         );
       }
 
-      // ========================================================
-      // SAVE AUTH DATA
-      // ========================================================
-
+      // Save authentication data
       localStorage.setItem(
         "healthTwinToken",
         data.access_token
@@ -87,35 +72,20 @@ export default function Login({ onLogin }) {
         JSON.stringify(data.user)
       );
 
-      console.log(
-        "LOGIN SUCCESS:",
-        data.user
-      );
+      console.log("LOGIN SUCCESS:", data.user);
 
-      // ========================================================
-      // SEND USER TO APP
-      // ========================================================
-
+      // Send user to application
       onLogin(data.user);
 
     } catch (err) {
-      console.error(
-        "LOGIN ERROR:",
-        err
-      );
+      console.error("LOGIN ERROR:", err);
 
-      if (
-        err?.message ===
-        "Failed to fetch"
-      ) {
+      if (err?.message === "Failed to fetch") {
         setError(
           "Unable to connect to the HealthTwin server. Please make sure the FastAPI backend is running."
         );
       } else {
-        setError(
-          err?.message ||
-            "Unable to sign in."
-        );
+        setError(err?.message || "Unable to sign in.");
       }
 
     } finally {
@@ -129,55 +99,34 @@ export default function Login({ onLogin }) {
 
   return (
     <div className="login-page">
-
       <div className="login-background">
-
         <div className="login-card">
 
-          {/* ==================================================
-              LOGO
-              ================================================== */}
+          {/* LOGO */}
 
           <div className="login-logo">
-
             <div className="login-logo-icon">
               <Heart size={25} fill="currentColor" />
             </div>
 
             <div>
-
-              <h1>
-                HealthTwin AI
-              </h1>
-
-              <p>
-                Personalized Healthcare Monitoring
-              </p>
-
+              <h1>HealthTwin AI</h1>
+              <p>Personalized Healthcare Monitoring</p>
             </div>
-
           </div>
 
-          {/* ==================================================
-              HEADING
-              ================================================== */}
+          {/* HEADING */}
 
           <div className="login-heading">
-
-            <h2>
-              Sign In
-            </h2>
+            <h2>Sign In</h2>
 
             <p>
               Sign in to access your personalized
               Digital Twin.
             </p>
-
           </div>
 
-          {/* ==================================================
-              LOGIN FORM
-              ================================================== */}
+          {/* LOGIN FORM */}
 
           <form onSubmit={handleSubmit}>
 
@@ -192,9 +141,7 @@ export default function Login({ onLogin }) {
               type="text"
               value={username}
               onChange={(event) =>
-                setUsername(
-                  event.target.value
-                )
+                setUsername(event.target.value)
               }
               placeholder="Enter your username"
               autoComplete="username"
@@ -208,19 +155,12 @@ export default function Login({ onLogin }) {
             </label>
 
             <div className="password-wrapper">
-
               <input
                 id="password"
-                type={
-                  showPassword
-                    ? "text"
-                    : "password"
-                }
+                type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(event) =>
-                  setPassword(
-                    event.target.value
-                  )
+                  setPassword(event.target.value)
                 }
                 placeholder="Enter your password"
                 autoComplete="current-password"
@@ -231,9 +171,7 @@ export default function Login({ onLogin }) {
                 type="button"
                 className="password-toggle"
                 onClick={() =>
-                  setShowPassword(
-                    (value) => !value
-                  )
+                  setShowPassword((value) => !value)
                 }
                 disabled={loading}
               >
@@ -242,8 +180,7 @@ export default function Login({ onLogin }) {
                     <EyeOff
                       size={14}
                       style={{
-                        verticalAlign:
-                          "middle",
+                        verticalAlign: "middle",
                         marginRight: "4px",
                       }}
                     />
@@ -254,8 +191,7 @@ export default function Login({ onLogin }) {
                     <Eye
                       size={14}
                       style={{
-                        verticalAlign:
-                          "middle",
+                        verticalAlign: "middle",
                         marginRight: "4px",
                       }}
                     />
@@ -263,7 +199,6 @@ export default function Login({ onLogin }) {
                   </>
                 )}
               </button>
-
             </div>
 
             {/* Error */}
@@ -281,54 +216,36 @@ export default function Login({ onLogin }) {
               className="login-button"
               disabled={loading}
             >
-
               {loading ? (
                 <>
                   <Loader2
                     size={16}
                     style={{
-                      verticalAlign:
-                        "middle",
-                      marginRight:
-                        "7px",
+                      verticalAlign: "middle",
+                      marginRight: "7px",
                       animation:
                         "loginSpin 1s linear infinite",
                     }}
                   />
-
                   Signing In...
                 </>
               ) : (
                 "Sign In"
               )}
-
             </button>
 
           </form>
 
-          {/* ==================================================
-              DEMO ACCOUNT
-              ================================================== */}
+          {/* DEMO ACCOUNT */}
 
           <div className="login-demo">
+            <strong>Demo Patient Account</strong>
 
-            <strong>
-              Demo Patient Account
-            </strong>
-
-            <span>
-              Username: patient001
-            </span>
-
-            <span>
-              Password: Patient@123
-            </span>
-
+            <span>Username: patient001</span>
+            <span>Password: Patient@123</span>
           </div>
 
-          {/* ==================================================
-              FOOTER
-              ================================================== */}
+          {/* FOOTER */}
 
           <p className="login-disclaimer">
             Research prototype — not intended
@@ -336,9 +253,7 @@ export default function Login({ onLogin }) {
           </p>
 
         </div>
-
       </div>
-
     </div>
   );
 }

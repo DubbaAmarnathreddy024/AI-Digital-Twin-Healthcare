@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 
 import {
@@ -9,10 +9,11 @@ import {
   Brain,
   ShieldAlert,
   Database,
+  Bell,
+  FileText,
   LogOut,
   RefreshCw,
   UserRound,
-  CircleCheck,
   Menu,
   X,
 } from "lucide-react";
@@ -29,6 +30,9 @@ export default function DoctorDashboard({ user, onLogout }) {
 
   const [monitoring, setMonitoring] = useState(null);
   const [twin, setTwin] = useState(null);
+  const [alerts, setAlerts] = useState([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertsError, setAlertsError] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [patientLoading, setPatientLoading] = useState(false);
@@ -38,6 +42,10 @@ export default function DoctorDashboard({ user, onLogout }) {
 
   // Current sidebar section
   const [activeSection, setActiveSection] = useState("dashboard");
+  const [trendMetric, setTrendMetric] = useState("heart_rate");
+
+  // Prevent stale requests from replacing data for a newer patient selection.
+  const patientRequestId = useRef(0);
 
   // ============================================================
   // AUTH
@@ -82,6 +90,7 @@ export default function DoctorDashboard({ user, onLogout }) {
   // LOAD PATIENTS
   // ============================================================
 
+  
   const loadPatients = async () => {
     try {
       setLoading(true);
@@ -98,22 +107,38 @@ export default function DoctorDashboard({ user, onLogout }) {
 
       setPatients(data);
 
-      // Automatically select the main demo patient
       if (data.length > 0) {
-        const defaultPatient =
-          data.find(
-            (patient) =>
-              patient.patient_id === "P-FULL-001"
-          ) || data[0];
+        // Keep the current patient if they are still assigned.
+        const currentPatient = data.find(
+          (patient) =>
+            patient.patient_id === selectedPatient?.patient_id
+        );
 
-        await selectPatient(defaultPatient);
+        await selectPatient(currentPatient || data[0]);
+      } else {
+        patientRequestId.current += 1;
+        setSelectedPatient(null);
+        setTwin(null);
+        setMonitoring(null);
+        setAlerts([]);
+        setAlertsError("");
+        setPatientLoading(false);
       }
     } catch (err) {
       console.error("DOCTOR PATIENT ERROR:", err);
 
+      patientRequestId.current += 1;
+      setPatients([]);
+      setSelectedPatient(null);
+      setTwin(null);
+      setMonitoring(null);
+      setAlerts([]);
+      setAlertsError("");
+      setPatientLoading(false);
+
       setError(
         err?.response?.data?.detail ||
-          "Unable to load patients."
+          "Unable to load assigned patients."
       );
     } finally {
       setLoading(false);
@@ -125,41 +150,71 @@ export default function DoctorDashboard({ user, onLogout }) {
   // ============================================================
 
   const selectPatient = async (patient) => {
-    try {
-      setPatientLoading(true);
-      setSelectedPatient(patient);
-      setError("");
+    if (!patient?.patient_id) return;
 
-      const [
-        twinResponse,
-        monitoringResponse,
-      ] = await Promise.all([
-        axios.get(
-          `${API_URL}/digital-twin/${patient.patient_id}`,
-          authConfig
-        ),
+    const requestId = ++patientRequestId.current;
 
-        axios.get(
-          `${API_URL}/monitoring/${patient.patient_id}`,
-          authConfig
-        ),
-      ]);
+    setPatientLoading(true);
+    setSelectedPatient(patient);
+    setError("");
+    setTwin(null);
+    setMonitoring(null);
+    setAlerts([]);
+    setAlertsError("");
+    setAlertsLoading(true);
 
-      setTwin(twinResponse.data);
-      setMonitoring(monitoringResponse.data);
-    } catch (err) {
-      console.error("PATIENT DATA ERROR:", err);
+    const [twinResult, monitoringResult, alertsResult] = await Promise.allSettled([
+      axios.get(
+        `${API_URL}/digital-twin/${patient.patient_id}`,
+        authConfig
+      ),
+      axios.get(
+        `${API_URL}/monitoring/${patient.patient_id}`,
+        authConfig
+      ),
+      axios.get(
+        `${API_URL}/alerts/${patient.patient_id}?limit=50`,
+        authConfig
+      ),
+    ]);
 
-      setError(
-        err?.response?.data?.detail ||
-          "Unable to load patient information."
-      );
+    // Ignore responses if another patient was selected meanwhile.
+    if (requestId !== patientRequestId.current) return;
 
+    const errors = [];
+
+    if (twinResult.status === "fulfilled") {
+      setTwin(twinResult.value.data);
+    } else {
       setTwin(null);
-      setMonitoring(null);
-    } finally {
-      setPatientLoading(false);
+      errors.push("Digital Twin data is unavailable.");
+      console.error("DIGITAL TWIN ERROR:", twinResult.reason);
     }
+
+    if (monitoringResult.status === "fulfilled") {
+      setMonitoring(monitoringResult.value.data);
+    } else {
+      setMonitoring(null);
+      errors.push("Monitoring data is unavailable.");
+      console.error("MONITORING ERROR:", monitoringResult.reason);
+    }
+
+    if (alertsResult.status === "fulfilled") {
+      const alertData = alertsResult.value.data;
+      setAlerts(Array.isArray(alertData?.alerts) ? alertData.alerts : []);
+      setAlertsError("");
+    } else {
+      setAlerts([]);
+      setAlertsError("Unable to load recorded alerts.");
+      console.error("ALERTS ERROR:", alertsResult.reason);
+    }
+
+    if (errors.length > 0) {
+      setError(errors.join(" "));
+    }
+
+    setAlertsLoading(false);
+    setPatientLoading(false);
   };
 
   // ============================================================
@@ -168,6 +223,8 @@ export default function DoctorDashboard({ user, onLogout }) {
 
   useEffect(() => {
     loadPatients();
+    // Intentional one-time initial load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ============================================================
@@ -193,11 +250,58 @@ export default function DoctorDashboard({ user, onLogout }) {
   const riskLevel =
     latestPrediction?.risk_level || "Unknown";
 
-  const alertCount =
-    monitoring?.alerts?.length || 0;
+  const alertCount = alerts.length;
 
   const monitoringStatus =
-    monitoring?.monitoring_status || "normal";
+    monitoring?.monitoring_status || "Unavailable";
+
+  const hasLatestReading =
+    Object.keys(latest).length > 0;
+
+  // API returns the newest 20 readings first. Reverse a copy for
+  // chronological chart plotting; keep the table newest-first.
+  const wearableHistory = Array.isArray(monitoring?.wearable_history)
+    ? monitoring.wearable_history
+    : [];
+
+  const chronologicalHistory = [...wearableHistory].reverse();
+  const trendConfig = {
+    heart_rate: { label: "Heart Rate", unit: "BPM" },
+    spo2: { label: "SpO₂", unit: "%" },
+    steps: { label: "Steps", unit: "steps" },
+    sleep_hours: { label: "Sleep", unit: "hours" },
+    calories: { label: "Calories", unit: "kcal" },
+  };
+  const trendValues = chronologicalHistory
+    .map((reading) => Number(reading?.[trendMetric]))
+    .filter((value) => Number.isFinite(value));
+  const chartWidth = 720;
+  const chartHeight = 220;
+  const chartPadding = 28;
+  const trendMin = trendValues.length ? Math.min(...trendValues) : 0;
+  const trendMax = trendValues.length ? Math.max(...trendValues) : 1;
+  const trendRange = trendMax - trendMin || 1;
+  const chartPoints = chronologicalHistory
+    .map((reading, index) => {
+      const value = Number(reading?.[trendMetric]);
+      if (!Number.isFinite(value)) return null;
+      const x = chronologicalHistory.length <= 1
+        ? chartWidth / 2
+        : chartPadding + (index / (chronologicalHistory.length - 1)) * (chartWidth - chartPadding * 2);
+      const y = chartHeight - chartPadding - ((value - trendMin) / trendRange) * (chartHeight - chartPadding * 2);
+      return { x, y, value, reading };
+    })
+    .filter(Boolean);
+  const chartPolyline = chartPoints.map((point) => `${point.x},${point.y}`).join(" ");
+  const hasSyntheticHistory = wearableHistory.some(
+    (reading) => reading?.data_source === "synthetic"
+  );
+
+  const formatReadingTime = (value) => {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+  };
 
   // ============================================================
   // RISK CLASS
@@ -217,6 +321,60 @@ export default function DoctorDashboard({ user, onLogout }) {
     }
 
     return "badge-neutral";
+  };
+
+  const escapeHtml = (value) =>
+    String(value ?? "—").replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    })[character]);
+
+  const handlePrintReport = () => {
+    if (!selectedPatient) return;
+    const reportWindow = window.open("", "_blank", "width=950,height=750");
+    if (!reportWindow) {
+      setError("Please allow pop-ups to generate the printable report.");
+      return;
+    }
+    const historyRows = wearableHistory.map((reading) => `
+      <tr>
+        <td>${escapeHtml(formatReadingTime(reading.recorded_at))}</td>
+        <td>${escapeHtml(reading.heart_rate)} BPM</td>
+        <td>${escapeHtml(reading.spo2)}%</td>
+        <td>${escapeHtml(reading.steps)}</td>
+        <td>${escapeHtml(reading.sleep_hours)} h</td>
+        <td>${escapeHtml(reading.calories)} kcal</td>
+        <td>${escapeHtml(reading.data_source || "legacy")}</td>
+      </tr>`).join("");
+    const alertRows = alerts.map((alert) => `
+      <tr>
+        <td>${escapeHtml(alert.type)}</td>
+        <td>${escapeHtml(alert.severity)}</td>
+        <td>${escapeHtml(alert.message)}</td>
+        <td>${escapeHtml(formatReadingTime(alert.created_at))}</td>
+      </tr>`).join("");
+    reportWindow.document.write(`<!doctype html><html><head><title>HealthTwin Patient Report</title>
+      <meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#172033;padding:32px;line-height:1.45}h1{margin-bottom:4px}h2{margin-top:28px;border-bottom:1px solid #dbe3ee;padding-bottom:8px}.muted{color:#64748b}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.box{border:1px solid #dbe3ee;border-radius:8px;padding:12px}table{width:100%;border-collapse:collapse;margin-top:12px;font-size:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e2e8f0}th{background:#f1f5f9}.warning{margin-top:24px;padding:12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px}@media print{button{display:none}body{padding:0}}</style></head><body>
+      <h1>HealthTwin — Patient Health Report</h1><div class="muted">Generated ${escapeHtml(new Date().toLocaleString())}</div>
+      <h2>Patient Information</h2><div class="grid">
+      <div class="box"><b>Name</b><br>${escapeHtml(selectedPatient.name)}</div>
+      <div class="box"><b>Patient ID</b><br>${escapeHtml(selectedPatient.patient_id)}</div>
+      <div class="box"><b>Age / Sex</b><br>${escapeHtml(selectedPatient.age)} / ${escapeHtml(selectedPatient.sex)}</div></div>
+      <h2>Latest Wearable Reading</h2><div class="grid">
+      <div class="box"><b>Heart rate</b><br>${escapeHtml(latest.heart_rate)} BPM</div>
+      <div class="box"><b>SpO₂</b><br>${escapeHtml(latest.spo2)}%</div>
+      <div class="box"><b>Steps</b><br>${escapeHtml(latest.steps)}</div>
+      <div class="box"><b>Sleep</b><br>${escapeHtml(latest.sleep_hours)} hours</div>
+      <div class="box"><b>AI risk level</b><br>${escapeHtml(riskLevel)}</div>
+      <div class="box"><b>Model probability</b><br>${riskProbability == null ? "—" : escapeHtml(riskProbability.toFixed(1) + "%")}</div></div>
+      <h2>Recorded Alerts (${alerts.length})</h2><table><thead><tr><th>Type</th><th>Severity</th><th>Message</th><th>Recorded at</th></tr></thead><tbody>${alertRows || "<tr><td colspan=4>No recorded alerts.</td></tr>"}</tbody></table>
+      <h2>Wearable Reading History (${wearableHistory.length})</h2><table><thead><tr><th>Recorded at</th><th>Heart rate</th><th>SpO₂</th><th>Steps</th><th>Sleep</th><th>Calories</th><th>Source</th></tr></thead><tbody>${historyRows || "<tr><td colspan=7>No readings available.</td></tr>"}</tbody></table>
+      <div class="warning"><b>Research prototype notice:</b> This report contains recorded and potentially synthetic demonstration data. AI outputs are not a diagnosis and must not be used alone for treatment decisions. Alert acknowledgement and resolution status are not currently stored.</div>
+      <p class="muted">Prepared by HealthTwin Doctor Portal.</p><script>window.onload=()=>window.print();</script></body></html>`);
+    reportWindow.document.close();
   };
 
   // ============================================================
@@ -379,6 +537,19 @@ export default function DoctorDashboard({ user, onLogout }) {
               >
                 <Brain size={18} />
                 <span>AI Insights</span>
+              </button>
+            </li>
+
+            {/* Alerts */}
+            <li>
+              <button
+                type="button"
+                className={activeSection === "alerts" ? "nav-item active" : "nav-item"}
+                onClick={() => navigateToSection("alerts")}
+              >
+                <Bell size={18} />
+                <span>Alerts & Reports</span>
+                {alertCount > 0 && <span className="badge badge-warning">{alertCount}</span>}
               </button>
             </li>
 
@@ -615,9 +786,8 @@ export default function DoctorDashboard({ user, onLogout }) {
                     <Activity size={19} />
                   </div>
 
-                  <span className="badge badge-success">
-                    <span className="badge-dot pulse" />
-                    Live
+                  <span className="badge badge-info">
+                    Latest Reading
                   </span>
 
                 </div>
@@ -629,7 +799,7 @@ export default function DoctorDashboard({ user, onLogout }) {
                 <div className="metric-value">
 
                   <span className="metric-number">
-                    Live
+                    {hasLatestReading ? "Available" : "Unavailable"}
                   </span>
 
                 </div>
@@ -689,14 +859,14 @@ export default function DoctorDashboard({ user, onLogout }) {
                     }
                   >
                     {alertCount > 0
-                      ? "Attention"
-                      : "Normal"}
+                      ? "Recorded"
+                      : "No Records"}
                   </span>
 
                 </div>
 
                 <div className="metric-label">
-                  Active Alerts
+                  Recorded Alerts
                 </div>
 
                 <div className="metric-value">
@@ -766,7 +936,7 @@ export default function DoctorDashboard({ user, onLogout }) {
                 ) : patients.length === 0 ? (
 
                   <div className="empty-state">
-                    No patients found.
+                    No patients are assigned to your account yet.
                   </div>
 
                 ) : (
@@ -812,8 +982,8 @@ export default function DoctorDashboard({ user, onLogout }) {
 
                           </div>
 
-                          <span className="badge badge-success">
-                            Stable
+                          <span className="badge badge-neutral">
+                            Assigned
                           </span>
 
                         </button>
@@ -854,9 +1024,8 @@ export default function DoctorDashboard({ user, onLogout }) {
                   </div>
 
                   {selectedPatient && (
-                    <span className="badge badge-success">
-                      <span className="badge-dot pulse" />
-                      Live
+                    <span className="badge badge-info">
+                      Latest Reading
                     </span>
                   )}
 
@@ -959,7 +1128,7 @@ export default function DoctorDashboard({ user, onLogout }) {
                       <div className="doctor-status-panel">
 
                         <div className="doctor-status-icon">
-                          <CircleCheck size={20} />
+                          <Activity size={20} />
                         </div>
 
                         <div>
@@ -1149,7 +1318,7 @@ export default function DoctorDashboard({ user, onLogout }) {
                   <div>
 
                     <h2 className="section-title">
-                      Real-Time Monitoring
+                      Latest Monitoring
                     </h2>
 
                     <p className="section-subtitle">
@@ -1160,15 +1329,15 @@ export default function DoctorDashboard({ user, onLogout }) {
 
                 </div>
 
-                <span className="badge badge-success">
-                  <span className="badge-dot pulse" />
-                  Live
+                <span className="badge badge-info">
+                  Latest Reading
                 </span>
 
               </div>
 
               {selectedPatient ? (
 
+                <>
                 <div className="live-strip">
 
                   {/* Heart Rate */}
@@ -1271,6 +1440,105 @@ export default function DoctorDashboard({ user, onLogout }) {
 
                 </div>
 
+                {/* HISTORICAL HEALTH TRENDS */}
+                <div style={{ marginTop: 28 }}>
+                  <div className="section-header" style={{ marginBottom: 14 }}>
+                    <div>
+                      <h3 className="section-title">Historical Health Trends</h3>
+                      <p className="section-subtitle">Up to 20 most recent wearable records, plotted oldest to newest</p>
+                    </div>
+                    <span className="badge badge-neutral">{wearableHistory.length} records</span>
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                    {Object.entries(trendConfig).map(([key, config]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setTrendMetric(key)}
+                        aria-pressed={trendMetric === key}
+                        className={trendMetric === key ? "badge badge-info" : "badge badge-neutral"}
+                        style={{ border: "1px solid #dbe3ee", cursor: "pointer", padding: "8px 12px" }}
+                      >
+                        {config.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {wearableHistory.length === 0 ? (
+                    <div className="empty-state">No historical wearable readings are available for this patient.</div>
+                  ) : chartPoints.length < 2 ? (
+                    <div className="empty-state">At least two valid {trendConfig[trendMetric].label.toLowerCase()} readings are needed to display a trend.</div>
+                  ) : (
+                    <div style={{ width: "100%", overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: 12, padding: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 8 }}>
+                        <strong>{trendConfig[trendMetric].label} trend</strong>
+                        <span className="small muted">{trendMin.toLocaleString()} – {trendMax.toLocaleString()} {trendConfig[trendMetric].unit}</span>
+                      </div>
+                      <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} role="img" aria-label={`${trendConfig[trendMetric].label} trend across ${chartPoints.length} historical readings`} style={{ display: "block", width: "100%", minWidth: 420, height: "auto" }}>
+                        {[0, 1, 2, 3].map((line) => {
+                          const y = chartPadding + (line / 3) * (chartHeight - chartPadding * 2);
+                          return <line key={line} x1={chartPadding} y1={y} x2={chartWidth - chartPadding} y2={y} stroke="#e2e8f0" strokeDasharray="4 5" />;
+                        })}
+                        <polyline points={chartPolyline} fill="none" stroke="#2563eb" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                        {chartPoints.map((point, index) => (
+                          <circle key={`${point.x}-${index}`} cx={point.x} cy={point.y} r="4" fill="#2563eb">
+                            <title>{`${point.value} ${trendConfig[trendMetric].unit} — ${formatReadingTime(point.reading.recorded_at)}`}</title>
+                          </circle>
+                        ))}
+                      </svg>
+                      <div className="small muted" style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                        <span>{formatReadingTime(chronologicalHistory[0]?.recorded_at)}</span>
+                        <span>{formatReadingTime(chronologicalHistory[chronologicalHistory.length - 1]?.recorded_at)}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* READING HISTORY TABLE */}
+                <div style={{ marginTop: 24 }}>
+                  <h3 className="section-title" style={{ marginBottom: 12 }}>Reading History</h3>
+                  {wearableHistory.length === 0 ? (
+                    <div className="empty-state">No readings to display.</div>
+                  ) : (
+                    <div style={{ overflowX: "auto" }}>
+                      <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 680, fontSize: 13 }}>
+                        <thead>
+                          <tr style={{ textAlign: "left", background: "#f8fafc" }}>
+                            { ["Recorded At", "Heart Rate", "SpO₂", "Steps", "Sleep", "Calories", "Source"].map((heading) => (
+                              <th key={heading} style={{ padding: "11px 10px", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" }}>{heading}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {wearableHistory.map((reading, index) => (
+                            <tr key={`${reading.recorded_at || "reading"}-${index}`}>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7", whiteSpace: "nowrap" }}>{formatReadingTime(reading.recorded_at)}</td>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7" }}>{reading.heart_rate ?? "—"} BPM</td>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7" }}>{reading.spo2 ?? "—"}%</td>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7" }}>{reading.steps ?? "—"}</td>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7" }}>{reading.sleep_hours ?? "—"} h</td>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7" }}>{reading.calories ?? "—"} kcal</td>
+                              <td style={{ padding: "11px 10px", borderBottom: "1px solid #edf2f7" }}>
+                                <span className={`badge ${reading.data_source === "synthetic" ? "badge-warning" : "badge-neutral"}`}>
+                                  {reading.data_source || "legacy"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {hasSyntheticHistory && (
+                  <div className="disclaimer" style={{ marginTop: 16 }}>
+                    <ShieldAlert size={15} />
+                    <span>Some historical readings are synthetic test data. They are simulated and must not be treated as actual patient measurements or clinical evidence.</span>
+                  </div>
+                )}
+                </>
               ) : (
 
                 <div className="empty-state">
@@ -1313,8 +1581,8 @@ export default function DoctorDashboard({ user, onLogout }) {
 
                 </div>
 
-                <span className="badge badge-success">
-                  Active
+                <span className={`badge ${twin ? "badge-success" : "badge-neutral"}`}>
+                  {twin ? "Available" : "Unavailable"}
                 </span>
 
               </div>
@@ -1390,6 +1658,64 @@ export default function DoctorDashboard({ user, onLogout }) {
             </section>
 
             {/* ==================================================
+                ALERTS & REPORTS
+                ================================================== */}
+            <section id="doctor-alerts" className="card doctor-scroll-section">
+              <div className="section-header">
+                <div>
+                  <h2 className="section-title">Alerts & Reports</h2>
+                  <p className="section-subtitle">Recorded patient alerts and a printable health summary</p>
+                </div>
+                <span className="badge badge-neutral">{alerts.length} recorded</span>
+              </div>
+
+              {!selectedPatient ? (
+                <div className="empty-state">Select an assigned patient to view alerts and prepare a report.</div>
+              ) : (
+                <>
+                  <div className="doctor-twin-grid" style={{ marginBottom: 18 }}>
+                    <div className="doctor-twin-item"><span>Critical</span><strong>{alerts.filter((item) => item.severity === "critical").length}</strong></div>
+                    <div className="doctor-twin-item"><span>High</span><strong>{alerts.filter((item) => item.severity === "high").length}</strong></div>
+                    <div className="doctor-twin-item"><span>Warning</span><strong>{alerts.filter((item) => item.severity === "warning").length}</strong></div>
+                    <div className="doctor-twin-item"><span>Other</span><strong>{alerts.filter((item) => !["critical", "high", "warning"].includes(item.severity)).length}</strong></div>
+                  </div>
+                  {alertsLoading ? (
+                    <div className="empty-state">Loading recorded alerts…</div>
+                  ) : alertsError ? (
+                    <div className="empty-state">{alertsError}</div>
+                  ) : alerts.length === 0 ? (
+                    <div className="empty-state">No recorded alerts are available for this patient.</div>
+                  ) : (
+                    <div style={{ display: "grid", gap: 10 }}>
+                      {alerts.map((alert) => (
+                        <div key={alert.id} className="doctor-status-panel" style={{ alignItems: "flex-start" }}>
+                          <div className="doctor-status-icon"><ShieldAlert size={19} /></div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                              <strong>{alert.type || "Health alert"}</strong>
+                              <span className={`badge ${alert.severity === "critical" || alert.severity === "high" ? "badge-danger" : alert.severity === "warning" ? "badge-warning" : "badge-neutral"}`}>{alert.severity || "Unspecified"}</span>
+                            </div>
+                            <p className="small" style={{ margin: "6px 0" }}>{alert.message}</p>
+                            <span className="small muted">{formatReadingTime(alert.created_at)}{alert.value != null ? ` · Value: ${alert.value}` : ""}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="disclaimer" style={{ marginTop: 16 }}>
+                    <ShieldAlert size={15} />
+                    <span>These are recorded alerts only. Acknowledgement, resolution and dismissal workflows are not available in the current database model.</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
+                    <button type="button" className="doctor-refresh-btn" onClick={handlePrintReport}>
+                      <FileText size={16} /> Generate / Print Health Report
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* ==================================================
                 FOOTER
                 ================================================== */}
 
@@ -1398,9 +1724,9 @@ export default function DoctorDashboard({ user, onLogout }) {
               <ShieldAlert size={15} />
 
               <span>
-                Research prototype — AI predictions are
-                for demonstration and are not intended
-                for clinical diagnosis.
+                Research prototype — AI predictions and
+                monitoring outputs are for demonstration
+                and are not intended for clinical diagnosis.
               </span>
 
             </div>

@@ -1,9 +1,15 @@
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
+from backend.dependencies.auth import (
+    get_current_user,
+    require_patient_access,
+)
 
 from database.models import (
+    User,
     Patient,
     DigitalTwin,
     ClinicalData,
@@ -16,50 +22,35 @@ from database.models import (
 
 router = APIRouter(
     prefix="/digital-twin",
-    tags=["Digital Twin"]
+    tags=["Digital Twin"],
 )
 
-
-# =========================================================
-# GET COMPLETE DIGITAL TWIN
-# =========================================================
 
 @router.get("/{patient_id}")
 def get_digital_twin(
     patient_id: str,
-    db: Session = Depends(get_db)
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-
-    # -----------------------------------------------------
-    # Find patient
-    # -----------------------------------------------------
-
     patient = (
         db.query(Patient)
         .filter(Patient.patient_id == patient_id)
         .first()
     )
 
-    if not patient:
-
+    if patient is None:
         raise HTTPException(
             status_code=404,
-            detail="Patient not found"
+            detail="Patient not found",
         )
 
-    # -----------------------------------------------------
-    # Digital Twin
-    # -----------------------------------------------------
+    require_patient_access(user, patient, db)
 
     digital_twin = (
         db.query(DigitalTwin)
         .filter(DigitalTwin.patient_id == patient.id)
         .first()
     )
-
-    # -----------------------------------------------------
-    # Clinical Data
-    # -----------------------------------------------------
 
     clinical_records = (
         db.query(ClinicalData)
@@ -71,7 +62,6 @@ def get_digital_twin(
     clinical_data = None
 
     if clinical_records:
-
         clinical = clinical_records[0]
 
         clinical_data = {
@@ -85,12 +75,8 @@ def get_digital_twin(
             "oldpeak": clinical.oldpeak,
             "slope": clinical.slope,
             "ca": clinical.ca,
-            "thal": clinical.thal
+            "thal": clinical.thal,
         }
-
-    # -----------------------------------------------------
-    # Wearable Data
-    # -----------------------------------------------------
 
     wearable_records = (
         db.query(WearableReading)
@@ -100,21 +86,16 @@ def get_digital_twin(
         .all()
     )
 
-    wearable_data = []
-
-    for reading in wearable_records:
-
-        wearable_data.append({
+    wearable_data = [
+        {
             "heart_rate": reading.heart_rate,
             "spo2": reading.spo2,
             "steps": reading.steps,
             "sleep_hours": reading.sleep_hours,
-            "calories": reading.calories
-        })
-
-    # -----------------------------------------------------
-    # AI Predictions
-    # -----------------------------------------------------
+            "calories": reading.calories,
+        }
+        for reading in wearable_records
+    ]
 
     prediction_records = (
         db.query(Prediction)
@@ -124,20 +105,15 @@ def get_digital_twin(
         .all()
     )
 
-    predictions = []
-
-    for prediction in prediction_records:
-
-        predictions.append({
+    predictions = [
+        {
             "disease": prediction.disease,
             "prediction": prediction.prediction,
             "probability": prediction.probability,
-            "risk_level": prediction.risk_level
-        })
-
-    # -----------------------------------------------------
-    # Alerts
-    # -----------------------------------------------------
+            "risk_level": prediction.risk_level,
+        }
+        for prediction in prediction_records
+    ]
 
     alert_records = (
         db.query(Alert)
@@ -147,20 +123,15 @@ def get_digital_twin(
         .all()
     )
 
-    alerts = []
-
-    for alert in alert_records:
-
-        alerts.append({
+    alerts = [
+        {
             "type": alert.alert_type,
             "message": alert.message,
             "value": alert.value,
-            "severity": alert.severity
-        })
-
-    # -----------------------------------------------------
-    # Health Snapshots
-    # -----------------------------------------------------
+            "severity": alert.severity,
+        }
+        for alert in alert_records
+    ]
 
     snapshot_records = (
         db.query(HealthSnapshot)
@@ -170,45 +141,31 @@ def get_digital_twin(
         .all()
     )
 
-    snapshots = []
-
-    for snapshot in snapshot_records:
-
-        snapshots.append({
+    snapshots = [
+        {
             "clinical_data": snapshot.clinical_data,
             "wearable_data": snapshot.wearable_data,
             "lab_results": snapshot.lab_results,
-            "ai_predictions": snapshot.ai_predictions
-        })
-
-    # -----------------------------------------------------
-    # FINAL DIGITAL TWIN RESPONSE
-    # -----------------------------------------------------
+            "ai_predictions": snapshot.ai_predictions,
+        }
+        for snapshot in snapshot_records
+    ]
 
     return {
-
         "status": "success",
-
         "patient": {
             "id": patient.id,
             "patient_id": patient.patient_id,
             "name": patient.name,
             "age": patient.age,
-            "sex": patient.sex
+            "sex": patient.sex,
         },
-
         "digital_twin": {
-            "database_id": digital_twin.id
-            if digital_twin else None
+            "database_id": digital_twin.id if digital_twin else None,
         },
-
         "clinical_data": clinical_data,
-
         "wearable_data": wearable_data,
-
         "predictions": predictions,
-
         "alerts": alerts,
-
-        "health_snapshots": snapshots
+        "health_snapshots": snapshots,
     }

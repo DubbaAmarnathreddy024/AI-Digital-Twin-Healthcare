@@ -9,11 +9,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from database.connection import Base
+
+
 
 
 
@@ -101,36 +104,38 @@ class User(Base):
     patient_id = Column(
         Integer,
         ForeignKey("patients.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True
+        nullable=True,
+        unique=True,
     )
 
     username = Column(
         String(100),
         unique=True,
-        nullable=False
+        nullable=False,
     )
 
     password_hash = Column(
         String(255),
-        nullable=False
+        nullable=False,
     )
 
     role = Column(
         String(30),
         default="patient",
-        nullable=False
+        nullable=False,
     )
 
     created_at = Column(
         DateTime,
-        default=datetime.utcnow
+        default=datetime.utcnow,
     )
 
     patient = relationship(
         "Patient",
-        back_populates="user"
+        back_populates="user",
     )
+
+
 # ============================================================
 # DIGITAL TWIN
 # ============================================================
@@ -357,26 +362,45 @@ class Alert(Base):
     patient_id = Column(
         Integer,
         ForeignKey("patients.id", ondelete="CASCADE"),
-        nullable=False
+        nullable=False,
     )
 
     alert_type = Column(String(50), nullable=False)
     message = Column(Text, nullable=False)
     value = Column(Numeric(10, 2))
-    severity = Column(
-        String(20),
-        default="warning"
-    )
+    severity = Column(String(20), default="warning")
 
-    created_at = Column(
-        DateTime,
-        default=datetime.utcnow
-    )
+    created_at = Column(DateTime, default=datetime.utcnow)
 
-    patient = relationship(
-        "Patient",
-        back_populates="alerts"
+    # Alert lifecycle
+    status = Column(String(20), nullable=False, default="open", server_default="open")
+
+    acknowledged_by = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
+    acknowledged_at = Column(DateTime, nullable=True)
+
+    resolved_by = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    resolved_at = Column(DateTime, nullable=True)
+
+    dismissed_by = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    dismissed_at = Column(DateTime, nullable=True)
+
+    doctor_note = Column(Text, nullable=True)
+    occurrence_count = Column(Integer, nullable=False, default=1, server_default="1")
+    last_seen_at = Column(DateTime, nullable=True)
+
+    patient = relationship("Patient", back_populates="alerts")
 
 
 # ============================================================
@@ -477,3 +501,46 @@ class MedicalImageAnalysis(Base):
         nullable=False,
         default=datetime.utcnow,
     )
+
+
+# ============================================================
+# DOCTOR-PATIENT ASSIGNMENTS
+# ============================================================
+
+class DoctorPatientAssignment(Base):
+    __tablename__ = "doctor_patient_assignments"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "doctor_user_id",
+            "patient_id",
+            name="uq_doctor_patient_assignment",
+        ),
+    )
+
+    id = Column(
+        Integer,
+        primary_key=True,
+    )
+
+    doctor_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    patient_id = Column(
+        Integer,
+        ForeignKey("patients.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    created_at = Column(
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False,
+    )
+
+    doctor = relationship("User")
+
+    patient = relationship("Patient")

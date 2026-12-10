@@ -45,8 +45,7 @@ class TwinRepository:
         self.db.flush()
 
         digital_twin = DigitalTwin(
-            patient_id=patient.id,
-            twin_id=twin.patient_id,
+        patient_id=patient.id,
         )
 
         self.db.add(digital_twin)

@@ -1,22 +1,41 @@
+
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.auth import (
     verify_password,
     create_access_token,
-    decode_access_token,
 )
+
+from backend.dependencies.auth import (
+    get_current_user as get_authenticated_user,
+)
+
 from database.models import User
 
 
 router = APIRouter(
     prefix="/auth",
-    tags=["Authentication"]
+    tags=["Authentication"],
 )
 
-security = HTTPBearer()
+
+# ============================================================
+# LOGIN REQUEST SCHEMA
+# ============================================================
+
+class LoginRequest(BaseModel):
+    username: str = Field(
+        min_length=1,
+        max_length=100,
+    )
+
+    password: str = Field(
+        min_length=1,
+        max_length=128,
+    )
 
 
 # ============================================================
@@ -25,13 +44,22 @@ security = HTTPBearer()
 
 @router.post("/login")
 def login(
-    username: str,
-    password: str,
-    db: Session = Depends(get_db)
+    credentials: LoginRequest,
+    db: Session = Depends(get_db),
 ):
     """
-    Authenticate a patient or doctor and return a JWT token.
+    Authenticate a patient or doctor using JSON credentials.
+    Return a JWT access token.
     """
+
+    username = credentials.username.strip()
+    password = credentials.password
+
+    if not username:
+        raise HTTPException(
+            status_code=400,
+            detail="Username cannot be empty",
+        )
 
     user = (
         db.query(User)
@@ -39,26 +67,29 @@ def login(
         .first()
     )
 
-    # Invalid username
     if not user:
         raise HTTPException(
             status_code=401,
-            detail="Invalid username or password"
+            detail="Invalid username or password",
         )
 
-    # Invalid password
-    if not verify_password(
-        password,
-        user.password_hash
-    ):
+    try:
+        password_valid = verify_password(
+            password,
+            user.password_hash,
+        )
+    except (ValueError, TypeError):
+        password_valid = False
+
+    if not password_valid:
         raise HTTPException(
             status_code=401,
-            detail="Invalid username or password"
+            detail="Invalid username or password",
         )
 
-    # ========================================================
+    # --------------------------------------------------------
     # PATIENT LOGIN
-    # ========================================================
+    # --------------------------------------------------------
 
     if user.role == "patient":
 
@@ -67,7 +98,7 @@ def login(
         if not patient:
             raise HTTPException(
                 status_code=401,
-                detail="Patient account is not linked"
+                detail="Patient account is not linked",
             )
 
         token = create_access_token(
@@ -86,12 +117,12 @@ def login(
                 "patient_id": patient.patient_id,
                 "role": user.role,
                 "name": patient.name,
-            }
+            },
         }
 
-    # ========================================================
+    # --------------------------------------------------------
     # DOCTOR LOGIN
-    # ========================================================
+    # --------------------------------------------------------
 
     if user.role == "doctor":
 
@@ -111,66 +142,27 @@ def login(
                 "patient_id": None,
                 "role": user.role,
                 "name": "Doctor",
-            }
+            },
         }
-
-    # ========================================================
-    # UNKNOWN ROLE
-    # ========================================================
 
     raise HTTPException(
         status_code=403,
-        detail="Unsupported user role"
+        detail="Unsupported user role",
     )
 
 
 # ============================================================
-# CURRENT USER
+# CURRENT AUTHENTICATED USER
 # ============================================================
 
 @router.get("/me")
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db)
+def get_me(
+    user: User = Depends(get_authenticated_user),
 ):
-    """
-    Return the currently authenticated patient or doctor.
-    """
 
-    token = credentials.credentials
-
-    try:
-        payload = decode_access_token(token)
-
-    except Exception:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired token"
-        )
-
-    user_id = payload.get("sub")
-
-    if not user_id:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication token"
-        )
-
-    user = (
-        db.query(User)
-        .filter(User.id == int(user_id))
-        .first()
-    )
-
-    if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="User not found"
-        )
-
-    # ========================================================
+    # --------------------------------------------------------
     # PATIENT
-    # ========================================================
+    # --------------------------------------------------------
 
     if user.role == "patient":
 
@@ -179,7 +171,7 @@ def get_current_user(
         if not patient:
             raise HTTPException(
                 status_code=401,
-                detail="Patient not found"
+                detail="Patient account is not linked",
             )
 
         return {
@@ -190,9 +182,9 @@ def get_current_user(
             "name": patient.name,
         }
 
-    # ========================================================
+    # --------------------------------------------------------
     # DOCTOR
-    # ========================================================
+    # --------------------------------------------------------
 
     if user.role == "doctor":
 
@@ -204,11 +196,7 @@ def get_current_user(
             "name": "Doctor",
         }
 
-    # ========================================================
-    # UNKNOWN ROLE
-    # ========================================================
-
     raise HTTPException(
         status_code=403,
-        detail="Unsupported user role"
+        detail="Unsupported user role",
     )
