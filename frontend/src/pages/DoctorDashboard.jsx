@@ -33,6 +33,9 @@ export default function DoctorDashboard({ user, onLogout }) {
   const [alerts, setAlerts] = useState([]);
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertsError, setAlertsError] = useState("");
+  const [alertFilter, setAlertFilter] = useState("all");
+  const [alertActionId, setAlertActionId] = useState(null);
+  const [alertActionError, setAlertActionError] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [patientLoading, setPatientLoading] = useState(false);
@@ -228,6 +231,70 @@ export default function DoctorDashboard({ user, onLogout }) {
   }, []);
 
   // ============================================================
+  // ALERT LIFECYCLE ACTIONS
+  // ============================================================
+
+  const refreshAlerts = async (patient = selectedPatient) => {
+    if (!patient?.patient_id) return;
+    setAlertsLoading(true);
+    setAlertsError("");
+    try {
+      const response = await axios.get(
+        `${API_URL}/alerts/${patient.patient_id}?limit=100`,
+        authConfig
+      );
+      setAlerts(Array.isArray(response.data?.alerts) ? response.data.alerts : []);
+    } catch (err) {
+      setAlertsError(err?.response?.data?.detail || "Unable to refresh alerts.");
+    } finally {
+      setAlertsLoading(false);
+    }
+  };
+
+  const performAlertAction = async (alert, action) => {
+    if (!selectedPatient?.patient_id || !alert?.id) return;
+
+    let note = "";
+    if (action === "resolve" || action === "dismiss") {
+      const enteredNote = window.prompt(
+        action === "resolve"
+          ? "Optional doctor note for resolving this alert:"
+          : "Optional doctor note for dismissing this alert:",
+        alert.doctor_note || ""
+      );
+      if (enteredNote === null) return;
+      note = enteredNote.trim();
+    }
+
+    if (action === "dismiss" && !window.confirm("Dismiss this alert?")) return;
+
+    setAlertActionId(alert.id);
+    setAlertActionError("");
+    try {
+      const response = await axios.patch(
+        `${API_URL}/alerts/${selectedPatient.patient_id}/${alert.id}/${action}`,
+        action === "resolve" || action === "dismiss" ? { note } : {},
+        authConfig
+      );
+      const updatedAlert = response.data?.alert;
+      if (updatedAlert) {
+        setAlerts((current) =>
+          current.map((item) => item.id === updatedAlert.id ? updatedAlert : item)
+        );
+      } else {
+        await refreshAlerts(selectedPatient);
+      }
+    } catch (err) {
+      setAlertActionError(
+        err?.response?.data?.detail ||
+        `Unable to ${action} this alert. Please try again.`
+      );
+    } finally {
+      setAlertActionId(null);
+    }
+  };
+
+  // ============================================================
   // DATA
   // ============================================================
 
@@ -251,6 +318,14 @@ export default function DoctorDashboard({ user, onLogout }) {
     latestPrediction?.risk_level || "Unknown";
 
   const alertCount = alerts.length;
+  const filteredAlerts = alertFilter === "all"
+    ? alerts
+    : alerts.filter((alert) => (alert.status || "open").toLowerCase() === alertFilter);
+  const alertStatusCounts = alerts.reduce((counts, alert) => {
+    const status = (alert.status || "open").toLowerCase();
+    counts[status] = (counts[status] || 0) + 1;
+    return counts;
+  }, { open: 0, acknowledged: 0, resolved: 0, dismissed: 0 });
 
   const monitoringStatus =
     monitoring?.monitoring_status || "Unavailable";
@@ -293,9 +368,10 @@ export default function DoctorDashboard({ user, onLogout }) {
     })
     .filter(Boolean);
   const chartPolyline = chartPoints.map((point) => `${point.x},${point.y}`).join(" ");
-  const hasSyntheticHistory = wearableHistory.some(
+  const syntheticReadingCount = wearableHistory.filter(
     (reading) => reading?.data_source === "synthetic"
-  );
+  ).length;
+  const hasSyntheticHistory = syntheticReadingCount > 0;
 
   const formatReadingTime = (value) => {
     if (!value) return "—";
@@ -349,12 +425,20 @@ export default function DoctorDashboard({ user, onLogout }) {
         <td>${escapeHtml(reading.calories)} kcal</td>
         <td>${escapeHtml(reading.data_source || "legacy")}</td>
       </tr>`).join("");
+    const reportSex =
+      selectedPatient.sex === 1
+        ? "Male"
+        : selectedPatient.sex === 0
+        ? "Female"
+        : "—";
     const alertRows = alerts.map((alert) => `
       <tr>
         <td>${escapeHtml(alert.type)}</td>
         <td>${escapeHtml(alert.severity)}</td>
+        <td>${escapeHtml(alert.status || "open")}</td>
         <td>${escapeHtml(alert.message)}</td>
         <td>${escapeHtml(formatReadingTime(alert.created_at))}</td>
+        <td>${escapeHtml(alert.doctor_note || "—")}</td>
       </tr>`).join("");
     reportWindow.document.write(`<!doctype html><html><head><title>HealthTwin Patient Report</title>
       <meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#172033;padding:32px;line-height:1.45}h1{margin-bottom:4px}h2{margin-top:28px;border-bottom:1px solid #dbe3ee;padding-bottom:8px}.muted{color:#64748b}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.box{border:1px solid #dbe3ee;border-radius:8px;padding:12px}table{width:100%;border-collapse:collapse;margin-top:12px;font-size:12px}th,td{text-align:left;padding:9px;border-bottom:1px solid #e2e8f0}th{background:#f1f5f9}.warning{margin-top:24px;padding:12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px}@media print{button{display:none}body{padding:0}}</style></head><body>
@@ -362,17 +446,20 @@ export default function DoctorDashboard({ user, onLogout }) {
       <h2>Patient Information</h2><div class="grid">
       <div class="box"><b>Name</b><br>${escapeHtml(selectedPatient.name)}</div>
       <div class="box"><b>Patient ID</b><br>${escapeHtml(selectedPatient.patient_id)}</div>
-      <div class="box"><b>Age / Sex</b><br>${escapeHtml(selectedPatient.age)} / ${escapeHtml(selectedPatient.sex)}</div></div>
+      <div class="box"><b>Age</b><br>${escapeHtml(selectedPatient.age)}</div>
+      <div class="box"><b>Sex</b><br>${escapeHtml(reportSex)}</div></div>
       <h2>Latest Wearable Reading</h2><div class="grid">
       <div class="box"><b>Heart rate</b><br>${escapeHtml(latest.heart_rate)} BPM</div>
       <div class="box"><b>SpO₂</b><br>${escapeHtml(latest.spo2)}%</div>
       <div class="box"><b>Steps</b><br>${escapeHtml(latest.steps)}</div>
       <div class="box"><b>Sleep</b><br>${escapeHtml(latest.sleep_hours)} hours</div>
       <div class="box"><b>AI risk level</b><br>${escapeHtml(riskLevel)}</div>
-      <div class="box"><b>Model probability</b><br>${riskProbability == null ? "—" : escapeHtml(riskProbability.toFixed(1) + "%")}</div></div>
-      <h2>Recorded Alerts (${alerts.length})</h2><table><thead><tr><th>Type</th><th>Severity</th><th>Message</th><th>Recorded at</th></tr></thead><tbody>${alertRows || "<tr><td colspan=4>No recorded alerts.</td></tr>"}</tbody></table>
+      <div class="box"><b>Model probability</b><br>${riskProbability == null ? "—" : escapeHtml(riskProbability.toFixed(1) + "%")}</div>
+      <div class="box"><b>AI model</b><br>Random Forest</div></div>
+      <h2>Recorded Alerts (${alerts.length})</h2><table><thead><tr><th>Type</th><th>Severity</th><th>Status</th><th>Message</th><th>Recorded at</th><th>Doctor note</th></tr></thead><tbody>${alertRows || "<tr><td colspan=6>No recorded alerts.</td></tr>"}</tbody></table>
       <h2>Wearable Reading History (${wearableHistory.length})</h2><table><thead><tr><th>Recorded at</th><th>Heart rate</th><th>SpO₂</th><th>Steps</th><th>Sleep</th><th>Calories</th><th>Source</th></tr></thead><tbody>${historyRows || "<tr><td colspan=7>No readings available.</td></tr>"}</tbody></table>
-      <div class="warning"><b>Research prototype notice:</b> This report contains recorded and potentially synthetic demonstration data. AI outputs are not a diagnosis and must not be used alone for treatment decisions. Alert acknowledgement and resolution status are not currently stored.</div>
+      ${hasSyntheticHistory ? `<div class="warning"><b>IMPORTANT — SYNTHETIC DATA NOTICE:</b> ${syntheticReadingCount} of ${wearableHistory.length} wearable history records are marked as synthetic test data. These readings are simulated, not actual patient measurements, and must not be interpreted as clinical evidence.</div>` : ""}
+      <div class="warning"><b>Research prototype disclaimer:</b> HealthTwin is a research prototype, not a medical device or clinical decision system. AI-generated risk estimates and recorded alerts are informational only, are not a diagnosis, and must not be used alone to make treatment decisions. Clinical decisions must be made by qualified healthcare professionals using verified patient information.</div>
       <p class="muted">Prepared by HealthTwin Doctor Portal.</p><script>window.onload=()=>window.print();</script></body></html>`);
     reportWindow.document.close();
   };
@@ -1664,11 +1751,10 @@ export default function DoctorDashboard({ user, onLogout }) {
               <div className="section-header">
                 <div>
                   <h2 className="section-title">Alerts & Reports</h2>
-                  <p className="section-subtitle">Recorded patient alerts and a printable health summary</p>
+                  <p className="section-subtitle">Review recorded alerts and manage their lifecycle</p>
                 </div>
-                <span className="badge badge-neutral">{alerts.length} recorded</span>
+                <span className="badge badge-neutral">{alertCount} recorded</span>
               </div>
-
               {!selectedPatient ? (
                 <div className="empty-state">Select an assigned patient to view alerts and prepare a report.</div>
               ) : (
@@ -1679,32 +1765,87 @@ export default function DoctorDashboard({ user, onLogout }) {
                     <div className="doctor-twin-item"><span>Warning</span><strong>{alerts.filter((item) => item.severity === "warning").length}</strong></div>
                     <div className="doctor-twin-item"><span>Other</span><strong>{alerts.filter((item) => !["critical", "high", "warning"].includes(item.severity)).length}</strong></div>
                   </div>
+                  <div className="doctor-twin-grid" style={{ marginBottom: 18 }}>
+                    <div className="doctor-twin-item"><span>Open</span><strong>{alertStatusCounts.open}</strong></div>
+                    <div className="doctor-twin-item"><span>Acknowledged</span><strong>{alertStatusCounts.acknowledged}</strong></div>
+                    <div className="doctor-twin-item"><span>Resolved</span><strong>{alertStatusCounts.resolved}</strong></div>
+                    <div className="doctor-twin-item"><span>Dismissed</span><strong>{alertStatusCounts.dismissed}</strong></div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      {[
+                        ["all", "All"], ["open", "Open"], ["acknowledged", "Acknowledged"],
+                        ["resolved", "Resolved"], ["dismissed", "Dismissed"],
+                      ].map(([value, label]) => (
+                        <button key={value} type="button"
+                          className="doctor-refresh-btn" style={{ opacity: alertFilter === value ? 1 : 0.72 }}
+                          onClick={() => setAlertFilter(value)} aria-pressed={alertFilter === value}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" className="doctor-refresh-btn"
+                      onClick={() => refreshAlerts(selectedPatient)} disabled={alertsLoading}>
+                      <RefreshCw size={15} /> Refresh alerts
+                    </button>
+                  </div>
                   {alertsLoading ? (
                     <div className="empty-state">Loading recorded alerts…</div>
                   ) : alertsError ? (
                     <div className="empty-state">{alertsError}</div>
-                  ) : alerts.length === 0 ? (
-                    <div className="empty-state">No recorded alerts are available for this patient.</div>
+                  ) : filteredAlerts.length === 0 ? (
+                    <div className="empty-state">
+                      {alerts.length === 0 ? "No recorded alerts are available for this patient." : `No ${alertFilter === "all" ? "" : alertFilter + " "}alerts found.`}
+                    </div>
                   ) : (
-                    <div style={{ display: "grid", gap: 10 }}>
-                      {alerts.map((alert) => (
-                        <div key={alert.id} className="doctor-status-panel" style={{ alignItems: "flex-start" }}>
-                          <div className="doctor-status-icon"><ShieldAlert size={19} /></div>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-                              <strong>{alert.type || "Health alert"}</strong>
-                              <span className={`badge ${alert.severity === "critical" || alert.severity === "high" ? "badge-danger" : alert.severity === "warning" ? "badge-warning" : "badge-neutral"}`}>{alert.severity || "Unspecified"}</span>
+                    <div style={{ display: "grid", gap: 12 }}>
+                      {filteredAlerts.map((alert) => {
+                        const status = (alert.status || "open").toLowerCase();
+                        const busy = alertActionId === alert.id;
+                        return (
+                          <div key={alert.id} className="doctor-status-panel" style={{ alignItems: "flex-start" }}>
+                            <div className="doctor-status-icon"><ShieldAlert size={19} /></div>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                                <strong>{alert.type || "Health alert"}</strong>
+                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                  <span className={`badge ${alert.severity === "critical" || alert.severity === "high" ? "badge-danger" : alert.severity === "warning" ? "badge-warning" : "badge-neutral"}`}>{alert.severity || "Unspecified"}</span>
+                                  <span className={`badge ${status === "resolved" ? "badge-success" : status === "dismissed" ? "badge-neutral" : status === "acknowledged" ? "badge-warning" : "badge-danger"}`}>{status}</span>
+                                </div>
+                              </div>
+                              <p className="small" style={{ margin: "6px 0" }}>{alert.message}</p>
+                              <span className="small muted">
+                                {formatReadingTime(alert.created_at)}
+                                {alert.value != null ? ` · Value: ${alert.value}` : ""}
+                                {alert.occurrence_count > 1 ? ` · Occurrences: ${alert.occurrence_count}` : ""}
+                              </span>
+                              {alert.acknowledged_at && <p className="small muted" style={{ margin: "5px 0 0" }}>Acknowledged: {formatReadingTime(alert.acknowledged_at)}</p>}
+                              {alert.resolved_at && <p className="small muted" style={{ margin: "5px 0 0" }}>Resolved: {formatReadingTime(alert.resolved_at)}</p>}
+                              {alert.dismissed_at && <p className="small muted" style={{ margin: "5px 0 0" }}>Dismissed: {formatReadingTime(alert.dismissed_at)}</p>}
+                              {alert.doctor_note && <p className="small" style={{ margin: "7px 0 0" }}><strong>Doctor note:</strong> {alert.doctor_note}</p>}
+                              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+                                {status === "open" && (
+                                  <button type="button" className="doctor-refresh-btn" disabled={busy} onClick={() => performAlertAction(alert, "acknowledge")}>
+                                    {busy ? "Updating…" : "Acknowledge"}
+                                  </button>
+                                )}
+                                {(status === "open" || status === "acknowledged") && (
+                                  <>
+                                    <button type="button" className="doctor-refresh-btn" disabled={busy} onClick={() => performAlertAction(alert, "resolve")}>Resolve</button>
+                                    <button type="button" className="doctor-refresh-btn" style={{ opacity: 0.82 }} disabled={busy} onClick={() => performAlertAction(alert, "dismiss")}>Dismiss</button>
+                                  </>
+                                )}
+                              </div>
                             </div>
-                            <p className="small" style={{ margin: "6px 0" }}>{alert.message}</p>
-                            <span className="small muted">{formatReadingTime(alert.created_at)}{alert.value != null ? ` · Value: ${alert.value}` : ""}</span>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
+                  {alertActionError && <div className="disclaimer" role="alert" style={{ marginTop: 12 }}><ShieldAlert size={15} /><span>{alertActionError}</span></div>}
                   <div className="disclaimer" style={{ marginTop: 16 }}>
                     <ShieldAlert size={15} />
-                    <span>These are recorded alerts only. Acknowledgement, resolution and dismissal workflows are not available in the current database model.</span>
+                    <span>Alert actions are recorded in the database. Review the underlying patient information; this research prototype does not provide clinical diagnosis or treatment instructions.</span>
                   </div>
                   <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
                     <button type="button" className="doctor-refresh-btn" onClick={handlePrintReport}>
