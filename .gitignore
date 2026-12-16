@@ -55,3 +55,26 @@ data/raw/
 *.db
 *.sqlite
 *.sqlite3
+
+# Database backups
+*.dump
+*.sql
+
+# Project backup files
+*_backup.py
+*_before_synthetic.py
+monitoring_stage2_backup.py
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Frontend
+node_modules/
+frontend/dist/

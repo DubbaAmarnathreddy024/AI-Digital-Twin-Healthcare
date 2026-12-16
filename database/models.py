@@ -96,6 +96,7 @@ class Patient(Base):
         cascade="all, delete-orphan"
     )
 
+
 class User(Base):
     __tablename__ = "users"
 
@@ -130,10 +131,38 @@ class User(Base):
         default=datetime.utcnow,
     )
 
+    # Account lifecycle
+    account_status = Column(
+        String(20),
+        nullable=False,
+        default="active",
+        server_default="active",
+    )
+
+    email = Column(String(255), nullable=True)
+    full_name = Column(String(150), nullable=True)
+
+    # Doctor registration details
+    specialization = Column(String(120), nullable=True)
+    qualification = Column(String(150), nullable=True)
+    institution = Column(String(200), nullable=True)
+    registration_number = Column(String(100), nullable=True)
+    experience_years = Column(Integer, nullable=True)
+
+    # Admin approval details
+    approved_by = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    approved_at = Column(DateTime, nullable=True)
+    rejection_reason = Column(Text, nullable=True)
+
     patient = relationship(
         "Patient",
         back_populates="user",
     )
+
 
 
 # ============================================================

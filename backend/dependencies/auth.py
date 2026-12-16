@@ -58,7 +58,7 @@ def get_current_user(
             detail="User not found",
         )
 
-    if user.role not in {"patient", "doctor"}:
+    if user.role not in {"patient", "doctor","admin"}:
         raise HTTPException(
             status_code=403,
             detail="Unsupported user role",

@@ -86,6 +86,44 @@ def login(
             status_code=401,
             detail="Invalid username or password",
         )
+    # Block inactive, pending, or rejected accounts
+    if user.account_status != "active":
+        if user.account_status == "pending":
+            raise HTTPException(
+                status_code=403,
+                detail="Your account is awaiting admin approval.",
+            )
+
+        if user.account_status == "rejected":
+            raise HTTPException(
+                status_code=403,
+                detail="Your doctor registration was rejected. Contact the administrator.",
+            )
+
+        raise HTTPException(
+            status_code=403,
+            detail="Your account is inactive.",
+        )
+    # ADMIN LOGIN
+    if user.role == "admin":
+        token = create_access_token(
+            user_id=user.id,
+            username=user.username,
+            patient_id=None,
+            role=user.role,
+        )
+
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "patient_id": None,
+                "role": "admin",
+                "name": user.full_name or "Administrator",
+            },
+        }
 
     # --------------------------------------------------------
     # PATIENT LOGIN
@@ -159,6 +197,14 @@ def login(
 def get_me(
     user: User = Depends(get_authenticated_user),
 ):
+    if user.role == "admin":
+        return {
+            "id": user.id,
+            "username": user.username,
+            "patient_id": None,
+            "role": "admin",
+            "name": user.full_name or "Administrator",
+        }
 
     # --------------------------------------------------------
     # PATIENT

@@ -1,16 +1,18 @@
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
-// Layout and shared components
+import AdminDashboard from "./pages/AdminDashboard";
 import DoctorDashboard from "./pages/DoctorDashboard";
+import Register from "./pages/Register";
+import Login from "./pages/Login";
+
 import useAppData from "./hooks/useAppData";
 
 import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
 import { ErrorBanner } from "./components/common";
 
-// Patient pages
 import Dashboard from "./pages/Dashboard";
 import Patient from "./pages/Patient";
 import DigitalTwin from "./pages/DigitalTwin";
@@ -22,9 +24,7 @@ import DiabetesPrediction from "./pages/DiabetesPrediction";
 import CKDPrediction from "./components/CKDPrediction";
 import DiseasePredictionCenter from "./components/DiseasePredictionCenter";
 import PredictionHistory from "./pages/PredictionHistory";
-import Login from "./pages/Login";
 
-// Data normalization utilities
 import {
   normalizeFeatures,
   normalizeMonitoring,
@@ -32,6 +32,8 @@ import {
   normalizePrediction,
   normalizeTwin,
 } from "./utils/data";
+
+import { API_URL } from "./api";
 
 // ------------------------------------------------------------
 // PAGE CONFIGURATION
@@ -43,62 +45,51 @@ const PAGE_META = {
     subtitle: "Explore the heart disease, diabetes, and CKD model modules",
     Component: DiseasePredictionCenter,
   },
-
   predictionHistory: {
     title: "Prediction History",
     subtitle: "Review and compare your saved prediction results",
     Component: PredictionHistory,
   },
-
   dashboard: {
     title: "Dashboard",
-    subtitle:
-      "AI-Driven Digital Twin for Personalized Healthcare Monitoring",
+    subtitle: "AI-Driven Digital Twin for Personalized Healthcare Monitoring",
     Component: Dashboard,
   },
-
   patient: {
     title: "Patient",
     subtitle: "Patient profile and connection status",
     Component: Patient,
   },
-
   twin: {
     title: "Digital Twin",
     subtitle: "Patient-specific virtual healthcare model",
     Component: DigitalTwin,
   },
-
   monitoring: {
     title: "Monitoring",
-    subtitle: "Real-time wearable health monitoring",
+    subtitle: "Health monitoring and wearable history",
     Component: Monitoring,
   },
-
   prediction: {
     title: "AI Prediction",
     subtitle: "Random Forest heart disease risk model",
     Component: Prediction,
   },
-
   xai: {
     title: "Explainable AI",
     subtitle: "Understanding model feature contributions",
     Component: ExplainableAI,
   },
-
   medicalImages: {
     title: "Medical Images",
     subtitle: "Upload and review patient medical images",
     Component: MedicalImages,
   },
-
   diabetes: {
     title: "Diabetes Prediction",
     subtitle: "Experimental machine-learning risk estimate",
     Component: DiabetesPrediction,
   },
-
   ckd: {
     title: "CKD Prediction",
     subtitle: "Experimental chronic kidney disease risk estimate",
@@ -107,79 +98,107 @@ const PAGE_META = {
 };
 
 // ------------------------------------------------------------
-// AUTHENTICATION HELPERS
-// ------------------------------------------------------------
-
-function getSavedSession() {
-  try {
-    const token = localStorage.getItem("healthTwinToken");
-    const storedUser = localStorage.getItem("healthTwinUser");
-
-    if (!token || !storedUser) {
-      return { authenticated: false, user: null };
-    }
-
-    const user = JSON.parse(storedUser);
-
-    if (!user || !user.role) {
-      return { authenticated: false, user: null };
-    }
-
-    return {
-      authenticated: true,
-      user,
-    };
-  } catch {
-    return {
-      authenticated: false,
-      user: null,
-    };
-  }
-}
-
-// ------------------------------------------------------------
 // MAIN APP
 // ------------------------------------------------------------
 
 export default function App() {
-  // Restore the saved login session.
   const [authenticated, setAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
+  const [checkingSession, setCheckingSession] = useState(true);
 
+  const [showRegister, setShowRegister] = useState(false);
   const [page, setPage] = useState("dashboard");
   const [navOpen, setNavOpen] = useState(false);
 
-  // Hooks must run consistently on every render.
-  // Patient-specific data is loaded only for patient accounts.
+  // ----------------------------------------------------------
+  // RESTORE AND VALIDATE SAVED SESSION
+  // ----------------------------------------------------------
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      const token = localStorage.getItem("healthTwinToken");
+
+      if (!token) {
+        if (!cancelled) {
+          setCheckingSession(false);
+        }
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API_URL}/auth/me`, {
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        });
+
+        if (!response.ok) {
+          throw new Error("Session expired.");
+        }
+
+        const verifiedUser = await response.json();
+
+        if (!verifiedUser?.role) {
+          throw new Error("Invalid session information.");
+        }
+
+        if (!cancelled) {
+          localStorage.setItem(
+            "healthTwinUser",
+            JSON.stringify(verifiedUser)
+          );
+
+          setUser(verifiedUser);
+          setAuthenticated(true);
+        }
+      } catch (error) {
+        console.warn("Session restoration failed:", error.message);
+
+        if (!cancelled) {
+          localStorage.removeItem("healthTwinToken");
+          localStorage.removeItem("healthTwinUser");
+          setUser(null);
+          setAuthenticated(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setCheckingSession(false);
+        }
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ----------------------------------------------------------
+  // PATIENT DATA
+  // ----------------------------------------------------------
+
   const patientId =
-    user?.role === "patient" ? user?.patient_id : null;
+    authenticated && user?.role === "patient"
+      ? user.patient_id
+      : null;
 
   const raw = useAppData(patientId);
-
-  // ----------------------------------------------------------
-  // NORMALIZED APPLICATION DATA
-  // ----------------------------------------------------------
 
   const view = useMemo(
     () => ({
       raw,
-
       patient: normalizePatient(raw.patient, raw.twin),
-
       twin: raw.twin,
-
       twinView: normalizeTwin(raw.twin),
-
       monitoring: normalizeMonitoring(raw.monitoring),
-
       prediction: normalizePrediction(raw.twin),
-
       features: normalizeFeatures(raw.explanations),
-
       errors: raw.errors,
-
       online: raw.online,
-
       lastUpdated: raw.lastUpdated,
     }),
     [raw]
@@ -192,15 +211,19 @@ export default function App() {
   const handleLogin = (loggedInUser) => {
     const token = localStorage.getItem("healthTwinToken");
 
-    if (!token || !loggedInUser) {
-      console.error(
-        "Login failed: token or user information is missing."
-      );
+    if (!token || !loggedInUser?.role) {
+      console.error("Login failed: missing token or user.");
       return;
     }
 
+    localStorage.setItem(
+      "healthTwinUser",
+      JSON.stringify(loggedInUser)
+    );
+
     setUser(loggedInUser);
     setAuthenticated(true);
+    setShowRegister(false);
     setPage("dashboard");
     setNavOpen(false);
   };
@@ -215,6 +238,7 @@ export default function App() {
 
     setUser(null);
     setAuthenticated(false);
+    setShowRegister(false);
     setPage("dashboard");
     setNavOpen(false);
   };
@@ -232,27 +256,63 @@ export default function App() {
     setPage(id);
     setNavOpen(false);
 
-    if (typeof window !== "undefined") {
-      window.scrollTo({
-        top: 0,
-        behavior: "smooth",
-      });
-    }
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
   };
 
   // ----------------------------------------------------------
-  // LOGIN SCREEN
+  // SESSION CHECKING
+  // ----------------------------------------------------------
+
+  if (checkingSession) {
+    return (
+      <div className="loading" role="status">
+        <span className="spinner" aria-hidden="true" />
+        Restoring your HealthTwin session...
+      </div>
+    );
+  }
+
+  // ----------------------------------------------------------
+  // LOGIN / REGISTRATION
   // ----------------------------------------------------------
 
   if (!authenticated || !user) {
-    return <Login onLogin={handleLogin} />;
+    if (showRegister) {
+      return (
+        <Register
+          onBackToLogin={() => setShowRegister(false)}
+        />
+      );
+    }
+
+    return (
+      <Login
+        onLogin={handleLogin}
+        onRegister={() => setShowRegister(true)}
+      />
+    );
+  }
+
+  // ----------------------------------------------------------
+  // ADMIN INTERFACE
+  // ----------------------------------------------------------
+
+  if (user.role === "admin") {
+    return (
+      <AdminDashboard
+        user={user}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   // ----------------------------------------------------------
   // DOCTOR INTERFACE
   // ----------------------------------------------------------
 
-  // Doctors use the dedicated doctor dashboard.
   if (user.role === "doctor") {
     return (
       <DoctorDashboard
@@ -262,15 +322,14 @@ export default function App() {
     );
   }
 
-  // Only patient accounts should access the patient interface.
-  if (user.role !== "patient") {
-    handleLogout();
-    return <Login onLogin={handleLogin} />;
-  }
-
   // ----------------------------------------------------------
   // PATIENT INTERFACE
   // ----------------------------------------------------------
+
+  if (user.role !== "patient") {
+    handleLogout();
+    return null;
+  }
 
   const {
     title,
@@ -280,12 +339,10 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {/* Accessibility */}
       <a className="skip-link" href="#main">
         Skip to main content
       </a>
 
-      {/* Sidebar */}
       <Sidebar
         active={page}
         onNavigate={navigate}
@@ -295,7 +352,6 @@ export default function App() {
       />
 
       <div className="main-col">
-        {/* Header */}
         <Header
           title={title}
           subtitle={subtitle}
@@ -304,7 +360,6 @@ export default function App() {
           onMenu={() => setNavOpen(true)}
         />
 
-        {/* Logout */}
         <button
           type="button"
           className="logout-button"
@@ -314,17 +369,9 @@ export default function App() {
           Logout
         </button>
 
-        {/* Main content */}
-        <main
-          id="main"
-          className="content"
-          key={page}
-        >
+        <main id="main" className="content" key={page}>
           <ErrorBanner errors={view.errors} />
 
-          {/* Medical image page manages its own loading state.
-              It must remain accessible even while other patient
-              dashboard data is loading. */}
           {page === "medicalImages" ? (
             <MedicalImages />
           ) : page === "diseaseCenter" ? (
@@ -337,10 +384,7 @@ export default function App() {
             <PredictionHistory />
           ) : raw.loading ? (
             <div className="loading" role="status">
-              <span
-                className="spinner"
-                aria-hidden="true"
-              />
+              <span className="spinner" aria-hidden="true" />
               Loading patient data...
             </div>
           ) : (
